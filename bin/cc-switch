@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""
+CC-Switch Lite - 超轻量级 Claude Code / Codex / Gemini 配置切换工具
+内存占用: <5MB | 无 GUI 依赖 | 兼容 Ubuntu 20.04
+"""
+
+import os
+import sys
+import json
+import shutil
+import re
+from pathlib import Path
+
+# 配置文件路径（支持文件和目录）
+CONFIG_PATHS = {
+    "codex-file": Path.home() / ".codex" / "config.toml",
+    "gemini-dir": Path.home() / ".gemini",
+    "claude-settings": Path.home() / ".claude" / "settings.json",
+    "claude-settings-local": Path.home() / ".claude" / "settings.local.json",
+}
+
+PROFILES_DIR = Path.home() / ".config" / "cc-switch-lite" / "profiles"
+BASHRC_PATH = Path.home() / ".bashrc"
+
+
+def init_profiles_dir():
+    """初始化配置目录"""
+    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"✓ 配置目录: {PROFILES_DIR}")
+
+
+def list_profiles():
+    """列出所有配置文件"""
+    if not PROFILES_DIR.exists():
+        print("⚠ 未找到配置文件，请先创建 profile")
+        return []
+
+    profiles = list(PROFILES_DIR.glob("*"))
+    profiles = [p for p in profiles if p.is_dir()]
+
+    if not profiles:
+        print("⚠ 未找到配置文件")
+        return []
+
+    print(f"\n📋 可用配置 ({len(profiles)} 个):")
+    for i, profile in enumerate(profiles, 1):
+        print(f"  {i}. {profile.name}")
+
+    return profiles
+
+
+def save_current_config(profile_name: str):
+    """保存当前配置为 profile"""
+    profile_dir = PROFILES_DIR / profile_name
+    profile_dir.mkdir(parents=True, exist_ok=True)
+
+    saved_items = []
+
+    # 保存 Codex 配置文件
+    codex_file = Path.home() / ".codex" / "config.toml"
+    if codex_file.exists():
+        target = profile_dir / "codex-config.toml"
+        shutil.copy2(codex_file, target)
+        saved_items.append("codex")
+
+    # 保存 Gemini 配置目录
+    gemini_dir = Path.home() / ".gemini"
+    if gemini_dir.exists():
+        target = profile_dir / "gemini"
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(gemini_dir, target)
+        saved_items.append("gemini")
+
+    # 保存 Claude Code 配置（从 .bashrc 提取）
+    if BASHRC_PATH.exists():
+        bashrc_content = BASHRC_PATH.read_text()
+        api_key_match = re.search(r'export ANTHROPIC_API_KEY="([^"]+)"', bashrc_content)
+        base_url_match = re.search(r'export ANTHROPIC_BASE_URL="([^"]+)"', bashrc_content)
+
+        if api_key_match or base_url_match:
+            claude_config = {}
+            if api_key_match:
+                claude_config["ANTHROPIC_API_KEY"] = api_key_match.group(1)
+            if base_url_match:
+                claude_config["ANTHROPIC_BASE_URL"] = base_url_match.group(1)
+
+            target = profile_dir / "claude-env.json"
+            target.write_text(json.dumps(claude_config, indent=2))
+            saved_items.append("claude")
+
+    if not saved_items:
+        print("❌ 没有找到任何配置文件")
+        profile_dir.rmdir()
+        return
+
+    print(f"✓ 已保存配置: {profile_name}")
+    print(f"  包含: {', '.join(saved_items)}")
+    print(f"  位置: {profile_dir}")
+
+
+def load_profile(profile_name: str):
+    """加载指定 profile"""
+    profile_dir = PROFILES_DIR / profile_name
+
+    if not profile_dir.exists():
+        print(f"❌ 配置不存在: {profile_name}")
+        return
+
+    print(f"\n🔄 切换到配置: {profile_name}")
+
+    # 恢复 Codex 配置
+    codex_backup = profile_dir / "codex-config.toml"
+    if codex_backup.exists():
+        codex_target = Path.home() / ".codex" / "config.toml"
+        codex_target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(codex_backup, codex_target)
+        print(f"  ✓ codex: {codex_target}")
+
+    # 恢复 Gemini 配置
+    gemini_backup = profile_dir / "gemini"
+    if gemini_backup.exists():
+        gemini_target = Path.home() / ".gemini"
+        if gemini_target.exists():
+            shutil.rmtree(gemini_target)
+        shutil.copytree(gemini_backup, gemini_target)
+        print(f"  ✓ gemini: {gemini_target}")
+
+    # 恢复 Claude Code 配置（更新 .bashrc）
+    claude_backup = profile_dir / "claude-env.json"
+    if claude_backup.exists():
+        claude_config = json.loads(claude_backup.read_text())
+
+        # 读取现有 .bashrc
+        bashrc_content = BASHRC_PATH.read_text()
+
+        # 移除旧的 ANTHROPIC 配置
+        bashrc_content = re.sub(
+            r'# Claude Code API Configuration.*?\nexport ANTHROPIC_API_KEY="[^"]*"\nexport ANTHROPIC_BASE_URL="[^"]*"\n',
+            '',
+            bashrc_content,
+            flags=re.DOTALL
+        )
+
+        # 添加新配置
+        new_config = f'\n# Claude Code API Configuration (Profile: {profile_name})\n'
+        if "ANTHROPIC_API_KEY" in claude_config:
+            new_config += f'export ANTHROPIC_API_KEY="{claude_config["ANTHROPIC_API_KEY"]}"\n'
+        if "ANTHROPIC_BASE_URL" in claude_config:
+            new_config += f'export ANTHROPIC_BASE_URL="{claude_config["ANTHROPIC_BASE_URL"]}"\n'
+
+        bashrc_content = bashrc_content.rstrip() + new_config
+        BASHRC_PATH.write_text(bashrc_content)
+
+        print(f"  ✓ claude: {BASHRC_PATH}")
+        print(f"    提示: 运行 'source ~/.bashrc' 以应用更改")
+
+    print("\n✅ 配置切换成功!")
+
+
+def interactive_mode():
+    """交互式菜单"""
+    while True:
+        print("\n" + "=" * 50)
+        print("  CC-Switch Lite - 轻量级配置切换工具")
+        print("=" * 50)
+        print("\n请选择操作:")
+        print("  1. 列出所有配置")
+        print("  2. 保存当前配置")
+        print("  3. 切换到指定配置")
+        print("  4. 退出")
+
+        choice = input("\n>>> ").strip()
+
+        if choice == "1":
+            list_profiles()
+
+        elif choice == "2":
+            profile_name = input("输入配置名称: ").strip()
+            if profile_name:
+                save_current_config(profile_name)
+
+        elif choice == "3":
+            profiles = list_profiles()
+            if profiles:
+                try:
+                    idx = int(input("\n选择配置编号: ").strip()) - 1
+                    if 0 <= idx < len(profiles):
+                        load_profile(profiles[idx].name)
+                    else:
+                        print("❌ 无效的编号")
+                except ValueError:
+                    print("❌ 请输入数字")
+
+        elif choice == "4":
+            print("\n👋 再见!")
+            break
+
+        else:
+            print("❌ 无效选择")
+
+
+def main():
+    """主函数"""
+    init_profiles_dir()
+
+    if len(sys.argv) == 1:
+        # 无参数 -> 交互式模式
+        interactive_mode()
+
+    elif len(sys.argv) == 2:
+        cmd = sys.argv[1]
+        if cmd == "list":
+            list_profiles()
+        elif cmd == "help":
+            print(__doc__)
+            print("\n用法:")
+            print("  cc-switch                 # 交互式菜单")
+            print("  cc-switch list            # 列出所有配置")
+            print("  cc-switch save <名称>      # 保存当前配置")
+            print("  cc-switch load <名称>      # 切换到指定配置")
+        else:
+            print(f"❌ 未知命令: {cmd}")
+            print("运行 'cc-switch help' 查看帮助")
+
+    elif len(sys.argv) == 3:
+        cmd, name = sys.argv[1], sys.argv[2]
+        if cmd == "save":
+            save_current_config(name)
+        elif cmd == "load":
+            load_profile(name)
+        else:
+            print(f"❌ 未知命令: {cmd}")
+
+    else:
+        print("❌ 参数错误，运行 'cc-switch help' 查看帮助")
+
+
+if __name__ == "__main__":
+    main()

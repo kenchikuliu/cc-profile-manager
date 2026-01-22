@@ -1,0 +1,209 @@
+#!/bin/bash
+# CC-API - 超简化的 Claude Code API 切换工具
+
+set -e
+
+PROFILES_DIR="$HOME/.config/cc-switch-lite/profiles"
+
+show_usage() {
+    cat << 'EOF'
+用法: cc-api [编号/名称]
+
+功能: 查看和快速切换 Claude Code API 配置
+
+示例:
+  cc-api              # 列出所有配置
+  cc-api 1            # 切换到编号 1 的配置
+  cc-api 2            # 切换到编号 2 的配置
+  cc-api official     # 通过名称切换
+  cc-api newapii      # 通过名称切换
+
+说明:
+  - 不带参数: 显示所有配置和当前状态
+  - 带编号: 切换到对应编号的配置
+  - 带名称: 切换到对应名称的配置
+  - 切换后自动 source ~/.bashrc
+
+EOF
+}
+
+get_profiles() {
+    if [[ ! -d "$PROFILES_DIR" ]]; then
+        return 1
+    fi
+
+    local profiles=()
+    for profile in "$PROFILES_DIR"/*; do
+        if [[ -d "$profile" && -f "$profile/claude-env.json" ]]; then
+            profiles+=("$(basename "$profile")")
+        fi
+    done
+
+    if [[ ${#profiles[@]} -eq 0 ]]; then
+        return 1
+    fi
+
+    printf '%s\n' "${profiles[@]}"
+}
+
+show_profiles() {
+    echo "📌 当前激活的配置:"
+    echo ""
+
+    if [[ -n "$ANTHROPIC_API_KEY" && -n "$ANTHROPIC_BASE_URL" ]]; then
+        echo "  API Key: ${ANTHROPIC_API_KEY:0:20}..."
+        echo "  Base URL: $ANTHROPIC_BASE_URL"
+
+        # 识别配置来源
+        PROFILE_NAME=$(grep -B1 "ANTHROPIC_API_KEY=\"$ANTHROPIC_API_KEY\"" ~/.bashrc 2>/dev/null | grep "Profile:" | sed 's/.*Profile: \([^)]*\).*/\1/')
+        if [[ -n "$PROFILE_NAME" ]]; then
+            echo "  Profile: $PROFILE_NAME"
+        fi
+    else
+        echo "  ⚠️  未设置"
+    fi
+
+    echo ""
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    echo ""
+
+    if ! profiles=$(get_profiles); then
+        echo "📋 可用配置: (无)"
+        echo ""
+        echo "提示: 使用 'cc-add-api <名称> <KEY> [URL]' 添加配置"
+        return
+    fi
+
+    echo "📋 可用配置:"
+    echo ""
+
+    local idx=1
+    while IFS= read -r profile; do
+        local marker=""
+
+        # 检查是否是当前配置
+        if [[ -f "$PROFILES_DIR/$profile/claude-env.json" ]]; then
+            PROFILE_KEY=$(jq -r '.ANTHROPIC_API_KEY' "$PROFILES_DIR/$profile/claude-env.json" 2>/dev/null)
+            PROFILE_URL=$(jq -r '.ANTHROPIC_BASE_URL' "$PROFILES_DIR/$profile/claude-env.json" 2>/dev/null)
+
+            if [[ "$PROFILE_KEY" == "$ANTHROPIC_API_KEY" ]]; then
+                marker=" ← 当前"
+            fi
+
+            echo "  [$idx] $profile$marker"
+            echo "      API Key: ${PROFILE_KEY:0:20}..."
+            echo "      Base URL: $PROFILE_URL"
+            echo ""
+        fi
+
+        ((idx++))
+    done <<< "$profiles"
+
+    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    echo ""
+    echo "快速切换: cc-api <编号/名称>"
+    echo "示例: cc-api 1  或  cc-api official"
+}
+
+switch_by_number() {
+    local target_num="$1"
+
+    if ! profiles=$(get_profiles); then
+        echo "❌ 没有可用的配置"
+        exit 1
+    fi
+
+    local idx=1
+    local target_profile=""
+
+    while IFS= read -r profile; do
+        if [[ $idx -eq $target_num ]]; then
+            target_profile="$profile"
+            break
+        fi
+        ((idx++))
+    done <<< "$profiles"
+
+    if [[ -z "$target_profile" ]]; then
+        echo "❌ 无效的编号: $target_num"
+        echo ""
+        show_profiles
+        exit 1
+    fi
+
+    switch_to_profile "$target_profile"
+}
+
+switch_by_name() {
+    local target_name="$1"
+
+    if [[ ! -d "$PROFILES_DIR/$target_name" ]]; then
+        echo "❌ 配置不存在: $target_name"
+        echo ""
+        show_profiles
+        exit 1
+    fi
+
+    switch_to_profile "$target_name"
+}
+
+switch_to_profile() {
+    local profile_name="$1"
+    local profile_dir="$PROFILES_DIR/$profile_name"
+
+    echo "🔄 切换到配置: $profile_name"
+    echo ""
+
+    # 读取配置
+    if [[ ! -f "$profile_dir/claude-env.json" ]]; then
+        echo "❌ 配置文件不存在"
+        exit 1
+    fi
+
+    local api_key=$(jq -r '.ANTHROPIC_API_KEY' "$profile_dir/claude-env.json")
+    local base_url=$(jq -r '.ANTHROPIC_BASE_URL' "$profile_dir/claude-env.json")
+
+    echo "  API Key: ${api_key:0:20}..."
+    echo "  Base URL: $base_url"
+    echo ""
+
+    # 备份 .bashrc
+    cp ~/.bashrc ~/.bashrc.backup-$(date +%s)
+
+    # 移除旧配置
+    sed -i '/# Claude Code API Configuration/,/export ANTHROPIC_BASE_URL=/d' ~/.bashrc
+
+    # 添加新配置
+    cat >> ~/.bashrc << EOF
+
+# Claude Code API Configuration (Profile: $profile_name) - $(date +%Y-%m-%d)
+export ANTHROPIC_API_KEY="$api_key"
+export ANTHROPIC_BASE_URL="$base_url"
+EOF
+
+    # 立即 source
+    export ANTHROPIC_API_KEY="$api_key"
+    export ANTHROPIC_BASE_URL="$base_url"
+
+    echo "✅ 切换成功！配置已自动生效"
+    echo ""
+    echo "验证:"
+    echo "  API Key: ${ANTHROPIC_API_KEY:0:20}..."
+    echo "  Base URL: $ANTHROPIC_BASE_URL"
+}
+
+# 主逻辑
+case "${1:-}" in
+    -h|--help)
+        show_usage
+        ;;
+    "")
+        show_profiles
+        ;;
+    [0-9]*)
+        switch_by_number "$1"
+        ;;
+    *)
+        switch_by_name "$1"
+        ;;
+esac

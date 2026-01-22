@@ -1,0 +1,62 @@
+#!/bin/bash
+# CC-Remove-API - 删除 Claude Code API 配置
+
+set -e
+
+CONFIG_NAME="$1"
+PROFILES_DIR="$HOME/.config/cc-switch-lite/profiles"
+
+show_usage() {
+    cat << EOF
+用法: cc-remove-api <配置名称>
+
+功能: 删除指定的 Claude Code API 配置 profile
+
+示例:
+  cc-remove-api backup      # 删除 backup 配置
+  cc-remove-api old-api     # 删除 old-api 配置
+
+注意: 此命令只删除 profile，不会修改当前激活的配置（~/.bashrc）
+
+EOF
+}
+
+if [[ -z "$CONFIG_NAME" ]]; then
+    show_usage
+    exit 1
+fi
+
+PROFILE_DIR="$PROFILES_DIR/$CONFIG_NAME"
+
+if [[ ! -d "$PROFILE_DIR" ]]; then
+    echo "❌ 配置不存在: $CONFIG_NAME"
+    echo ""
+    echo "可用的配置:"
+    ls -1 "$PROFILES_DIR" 2>/dev/null || echo "  (无)"
+    exit 1
+fi
+
+echo "🗑️  删除配置: $CONFIG_NAME"
+echo "  位置: $PROFILE_DIR"
+echo ""
+
+# 显示配置内容
+if [[ -f "$PROFILE_DIR/claude-env.json" ]]; then
+    echo "配置详情:"
+    cat "$PROFILE_DIR/claude-env.json" | jq -r '
+        "  API Key: " + (.ANTHROPIC_API_KEY[:20] + "...") + "\n" +
+        "  Base URL: " + .ANTHROPIC_BASE_URL
+    ' 2>/dev/null || cat "$PROFILE_DIR/claude-env.json"
+    echo ""
+fi
+
+read -p "确认删除? (y/N) " -n 1 -r
+echo ""
+
+if [[ $REPLY =~ ^[Yy]$ ]]; then
+    rm -rf "$PROFILE_DIR"
+    echo "✅ 已删除配置: $CONFIG_NAME"
+else
+    echo "❌ 已取消"
+    exit 0
+fi

@@ -1,0 +1,103 @@
+#!/bin/bash
+# CC-Show-API - 显示当前 Claude Code API 配置
+
+show_current() {
+    echo "📌 当前激活的配置:"
+    echo ""
+
+    if [[ -n "$ANTHROPIC_API_KEY" && -n "$ANTHROPIC_BASE_URL" ]]; then
+        echo "  API Key: ${ANTHROPIC_API_KEY:0:20}..."
+        echo "  Base URL: $ANTHROPIC_BASE_URL"
+
+        # 尝试识别配置来源
+        if grep -q "ANTHROPIC_API_KEY=\"$ANTHROPIC_API_KEY\"" ~/.bashrc 2>/dev/null; then
+            PROFILE_NAME=$(grep -B1 "ANTHROPIC_API_KEY=\"$ANTHROPIC_API_KEY\"" ~/.bashrc | grep "Profile:" | sed 's/.*Profile: \([^)]*\).*/\1/')
+            if [[ -n "$PROFILE_NAME" ]]; then
+                echo "  来源: ~/.bashrc (Profile: $PROFILE_NAME)"
+            else
+                echo "  来源: ~/.bashrc"
+            fi
+        else
+            echo "  来源: 环境变量"
+        fi
+    else
+        echo "  ⚠️  未设置 ANTHROPIC API 配置"
+        echo ""
+        echo "  请运行以下命令之一:"
+        echo "    cc-add-api <配置名> <API_KEY> [BASE_URL]"
+        echo "    cc-switch load <配置名>"
+    fi
+    echo ""
+}
+
+show_profiles() {
+    PROFILES_DIR="$HOME/.config/cc-switch-lite/profiles"
+
+    if [[ ! -d "$PROFILES_DIR" || -z "$(ls -A "$PROFILES_DIR" 2>/dev/null)" ]]; then
+        echo "📋 可用配置: (无)"
+        return
+    fi
+
+    echo "📋 可用配置:"
+    echo ""
+
+    for profile in "$PROFILES_DIR"/*; do
+        if [[ -d "$profile" ]]; then
+            name=$(basename "$profile")
+
+            # 检查是否是当前配置
+            IS_CURRENT=""
+            if [[ -f "$profile/claude-env.json" ]]; then
+                PROFILE_KEY=$(jq -r '.ANTHROPIC_API_KEY' "$profile/claude-env.json" 2>/dev/null)
+                if [[ "$PROFILE_KEY" == "$ANTHROPIC_API_KEY" ]]; then
+                    IS_CURRENT=" ← 当前"
+                fi
+            fi
+
+            echo "  • $name$IS_CURRENT"
+
+            # 显示详情
+            if [[ -f "$profile/claude-env.json" ]]; then
+                jq -r '
+                    "    API Key: " + (.ANTHROPIC_API_KEY[:20] + "...") + "\n" +
+                    "    Base URL: " + .ANTHROPIC_BASE_URL
+                ' "$profile/claude-env.json" 2>/dev/null || true
+            fi
+
+            # 显示包含的其他配置
+            CONFIGS=()
+            [[ -f "$profile/codex-config.toml" ]] && CONFIGS+=("codex")
+            [[ -d "$profile/gemini" ]] && CONFIGS+=("gemini")
+
+            if [[ ${#CONFIGS[@]} -gt 0 ]]; then
+                echo "    包含: ${CONFIGS[*]}"
+            fi
+
+            echo ""
+        fi
+    done
+}
+
+show_usage() {
+    cat << EOF
+用法: cc-show-api
+
+功能: 显示当前激活的 Claude Code API 配置和所有可用的 profiles
+
+快捷命令:
+  cc-add-api <名称> <KEY> [URL]  # 添加新配置
+  cc-switch load <名称>           # 切换配置
+  cc-remove-api <名称>            # 删除配置
+
+EOF
+}
+
+case "${1:-}" in
+    -h|--help)
+        show_usage
+        ;;
+    *)
+        show_current
+        show_profiles
+        ;;
+esac

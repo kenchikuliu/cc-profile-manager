@@ -1,0 +1,24 @@
+# Backup files
+*.backup
+*.backup-*
+*.bak
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Test files
+test/
+tmp/
+
+# Local configs (don't commit actual API keys!)
+.env
+.env.local
+__pycache__/
+*.pyc

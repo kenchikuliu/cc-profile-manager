@@ -1,0 +1,92 @@
+#!/bin/bash
+# CC-Add-API - 快速添加/切换 Claude Code API 配置
+
+set -e
+
+CONFIG_NAME="$1"
+API_KEY="$2"
+BASE_URL="$3"
+
+PROFILES_DIR="$HOME/.config/cc-switch-lite/profiles"
+
+show_usage() {
+    cat << EOF
+用法: cc-add-api <配置名称> <API_KEY> [BASE_URL]
+
+功能: 快速添加新的 Claude Code API 配置并保存为 profile
+
+参数:
+  配置名称    profile 名称（例如: official, newapii, backup）
+  API_KEY     ANTHROPIC_API_KEY
+  BASE_URL    ANTHROPIC_BASE_URL（可选，默认: https://api.anthropic.com）
+
+示例:
+  # 添加官方 API
+  cc-add-api official sk-ant-xxx https://api.anthropic.com
+
+  # 添加第三方 API
+  cc-add-api newapii sk-xxx https://api.newapii.com
+
+  # 添加备用 API
+  cc-add-api backup sk-yyy https://backup-api.com
+
+添加后会自动:
+  1. 更新 ~/.bashrc
+  2. 保存为 cc-switch profile
+  3. 提示你运行 'source ~/.bashrc'
+
+EOF
+}
+
+if [[ -z "$CONFIG_NAME" || -z "$API_KEY" ]]; then
+    show_usage
+    exit 1
+fi
+
+# 默认使用官方 API
+if [[ -z "$BASE_URL" ]]; then
+    BASE_URL="https://api.anthropic.com"
+fi
+
+echo "🔧 添加新的 Claude Code API 配置..."
+echo "  名称: $CONFIG_NAME"
+echo "  API Key: ${API_KEY:0:20}..."
+echo "  Base URL: $BASE_URL"
+echo ""
+
+# 备份 .bashrc
+cp ~/.bashrc ~/.bashrc.backup-$(date +%s)
+echo "✓ 已备份 .bashrc"
+
+# 移除旧的 ANTHROPIC 配置
+sed -i '/# Claude Code API Configuration/,/export ANTHROPIC_BASE_URL=/d' ~/.bashrc
+
+# 添加新配置
+cat >> ~/.bashrc << EOF
+
+# Claude Code API Configuration (Profile: $CONFIG_NAME) - $(date +%Y-%m-%d)
+export ANTHROPIC_API_KEY="$API_KEY"
+export ANTHROPIC_BASE_URL="$BASE_URL"
+EOF
+
+echo "✓ 已更新 ~/.bashrc"
+
+# 创建 profile 目录
+mkdir -p "$PROFILES_DIR/$CONFIG_NAME"
+
+# 保存配置到 profile
+cat > "$PROFILES_DIR/$CONFIG_NAME/claude-env.json" << EOF
+{
+  "ANTHROPIC_API_KEY": "$API_KEY",
+  "ANTHROPIC_BASE_URL": "$BASE_URL"
+}
+EOF
+
+echo "✓ 已保存为 profile: $CONFIG_NAME"
+echo ""
+echo "📋 下一步:"
+echo "  1. 运行: source ~/.bashrc"
+echo "  2. 测试: echo \$ANTHROPIC_BASE_URL"
+echo "  3. 切换配置: cc-switch load <配置名>"
+echo ""
+echo "✅ 完成!"
